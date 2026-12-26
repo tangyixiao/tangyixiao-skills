@@ -1,0 +1,4 @@
+interface:
+  display_name: "学习方法选择与复测"
+  short_description: "根据一道错题或一次学习经历，选择能马上尝试的学法，用独立作答检验效果"
+  default_prompt: "用 $study-methods 帮我分析，为什么我刷同类题时会做，放进综合卷就不知道怎么下手？请给一个今天能试的办法。"
