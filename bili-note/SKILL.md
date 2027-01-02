@@ -1,13 +1,13 @@
 ---
 name: bili-note
-description: Extract Bilibili videos and opus/article posts into readable Markdown knowledge notes. Use when the user asks to 提取/提炼/总结/整理 B站 or bilibili video/图文/动态/opus content, save a B站 note to a local knowledge base, include useful comments, handle multi-part videos, fetch B站 AI subtitles, download opus images, or fall back to audio transcription.
+description: Watch, discuss, summarize or archive Bilibili videos and posts (B站、哔哩哔哩、b23.tv). Use for video analysis, discussion, subtitles, local transcription, visual evidence and Markdown study notes.
 ---
 
 # Bili Note
 
 把 B站视频和图文动态变成可检索、可复用的 Markdown 知识笔记。视频优先拿字幕；字幕拿不到时再转写音频；图文优先抓正文、图片和代码块；用户要评论区时抓取评论并过滤无关讨论。
 
-联网或登录态操作必须先使用 `web-access`。
+只讨论视频时，直接回应用户关心的问题，附可回看的时间点。除非用户要保存笔记或归档材料，使用临时工作目录和 `--no-archive`，无需生成学习笔记或评分。短链先解析为不带分享参数的标准 BV 链接。公开资料可直接读取。
 
 网页 AI 字幕支持两条路线：Chrome 使用 `web-access`，Edge 使用开启远程调试的 Chromium DevTools Protocol 直连。两条路线都让已登录的 B站页面自己请求字幕接口，不读取或复制 Cookie/profile。Playwright 临时浏览器不属于受支持路线。
 
@@ -17,9 +17,9 @@ Bili Note 与 DyNote 共享可复用本地资源。默认共享目录是 `%USERP
 
 B 站视频优先拿字幕，但字幕/转写不等于完整理解。长视频如果字幕字数明显偏少，可能说明核心信息在画面、PPT、板书、代码演示、屏幕操作或无解说片段中。
 
-- 每次视频运行都必须先做轻量预检，再询问用户是否开启“关键帧视觉理解”。预检只读取元数据、分P信息和已有字幕文件，不下载视频；它会显示时长、字幕字数、字幕密度和画面依赖建议。收到明确的 `on` 或 `off` 后才能进入后续流程。询问时说明：`on` 会抽取最多 12 帧，先合成为一张 4×3 联系图，再按需要打开单帧，视觉输入会增加 tokens；`off` 只走字幕、转写、评论和元数据路线，节省视觉输入 tokens。
-- 用户选择 `on` 时，给 `run_bili_note.py` 传 `--visual-review on`；选择 `off` 时传 `--visual-review off`。脚本默认 `--visual-review ask`，直接在终端运行也会在轻量预检后停下来等待选择。
-- 关键帧理解选择只对视频运行生效。图文/动态已有图片材料，按图文视觉理解流程处理。
+- 默认由助手判断是否看画面，不向用户追问。先结合任务和内容判断。口述充分的访谈、评论或播客优先听取口述。板书、图表、字幕卡、屏幕操作、无声段落或“看这里”等指代需要核对画面，按需补看对应时间点。用户明确限定只听或要求看画面时优先遵从。
+- 总入口默认为 `--visual-review auto`，预检标题、选中分P和字幕覆盖，自动决定是否抽帧。根据实际内容可直接用 `--visual-review on` 或 `--visual-review off` 覆盖，不使用交互式 ask。多分P长课先估算下载量，按需选择有代表性的分P看图，保留用户要求的口述覆盖范围。
+- 要求看完时核对全程字幕或转写，检查开头、结尾、异常空白和关键引语。没有字幕时补听音频。关键帧不能代替口述，生成截图也不等于已检查。抽帧失败时检查报告中的警告，按需重试或说明缺口。图文沿用原图流程。
 - 归档后必须读取 `metadata/note_budget.json`。如果 `visual_dependency.needs_visual_review=true`，不要把稀疏字幕写成完整学习笔记。
 - 这种情况下，先采用更合适的技术：抽取代表性关键帧或截图，再做 OCR 或多模态视觉理解；必要时重新抓网页 AI 字幕或补本地自动语音识别。
 - 如果当前接入的模型或工具不能看图，必须告诉用户：关键帧理解属于高级视觉能力，需要多模态模型、OCR 工具或人工查看；当前只能基于字幕/元数据生成有限笔记并标注覆盖范围。
@@ -27,7 +27,7 @@ B 站视频优先拿字幕，但字幕/转写不等于完整理解。长视频�
 
 关键帧视觉理解采用低成本的两阶段读取：先看一张 4×3 联系图建立全片画面地图；联系图中出现文字、代码、图表或界面细节时，再依据工作目录的 `keyframes_manifest.json` 打开对应单帧。归档后对应路径是 `archive_dir/metadata/keyframes_manifest.json`。不要默认把 12 张完整图片全部送入模型。
 
-选择 `on` 后，先查看 `keyframes/contact_sheet.png`，再结合 `keyframes/README.md` 和工作目录的 `keyframes_manifest.json` 定位时间点。把视觉观察写入材料包的 `metadata/visual_review.md`，每条关联 `KF-Pxx-xx`、分P、时间和观察结论；不确定的画面标记为待核实。关键帧证据可通过 `indexes/关键帧索引.jsonl` 和总证据索引回查。
+抽帧后先查看 `keyframes/contact_sheet.png`，再结合 `keyframes_manifest.json` 定位时间点。需要归档时才写 `metadata/visual_review.md`，关联帧编号、分P、时间和观察结果。
 
 ## 依赖与环境检查
 
@@ -48,13 +48,13 @@ $py = "python"
 - `edge_browser_ai_subtitles=OK`：需要 Edge 远程调试端口和 `websocket-client`，总入口加 `--browser edge`。
 - `audio_asr_fallback=OK`：只有字幕和网页 AI 字幕都不可得、且用户确实需要完整转写时，才走音频转写。中文或未指定语言优先共享 Qwen3-ASR；明确外语视频优先 Whisper 系后端。
 - 某个增强能力缺失时，只说明该路线暂不可用；不要把它说成整个 skill 不可用。
-- 网页登录态只通过已授权的 Chrome `web-access` 页面或 Edge 远程调试页面使用；不要读取或复制 Cookie/profile，不要强制结束用户浏览器进程。两种浏览器路线都不可用时就跳过网页 AI 字幕并说明覆盖范围。
+- 登录后内容限已获授权的页面。宿主浏览器可用于查看页面上可见的字幕或文稿。不要读取或复制 Cookie/profile，不要强制结束用户浏览器进程。网页不可用时转向本地语音识别。
 
 ## 默认流程
 
 1. 读清用户要什么：视频或图文链接、是否要评论区、保存路径、是否需要全文材料或只要提炼。
 2. 如果是首次使用、依赖状态不明、字幕抓取失败或用户要求音频转写，先用 `check_environment.py` 判断当前可走路线。
-3. 如果是视频，先让总入口完成轻量预检；它只抓元数据和字幕，不下载视频。根据预检结果向用户说明建议，并完成关键帧视觉理解询问；用户选择后把 `--visual-review on` 或 `--visual-review off` 传给总入口。
+3. 视频预检后自动选择是否看画面，必要时按上面的内容判断覆盖。
 4. 优先用 `run_bili_note.py` 一键完成可自动化部分。它会自动识别 `/video/BV...`、`/opus/...`、`/dynamic/...` 或纯 opus id。
 5. 如果是图文/动态，走 `extract_bilibili_opus.py` 路线：抓正文、标题、作者、发布时间、图片、代码块、图文证据索引；用户加 `--comments` 时抓图文评论。
 6. 如果是视频，优先下载字幕：
@@ -62,8 +62,8 @@ $py = "python"
    - 如果普通接口显示 `ai-zh` 但 `subtitle_url` 为空，不要说“没有字幕”；改走“网页 AI 字幕”流程。
    - 如果字幕仍不可得，再按需要下载音频并用本地自动语音识别转写。中文优先 Qwen3-ASR，明确外语优先 Whisper 系后端。
 7. 用户要求评论区时，用 `--comments` 抓取主评论和子评论；写入笔记时过滤打卡、求资料、广告、闲聊等技术无关内容。
-8. 归档原始材料：把完整字幕或图文正文、图片、完整评论、元数据和 JSONL 索引存到知识库旁边的长期目录。
-9. 用户选择 `on` 时，在写前定标前查看 `keyframes/contact_sheet.png`，必要时查看对应单帧，并保存 `metadata/visual_review.md`。
+8. 只需要讨论或摘要时，完成口述和必要画面核对后直接回答。以下步骤仅在用户需要笔记或归档时执行。按需保留字幕、图文、评论、元数据与证据索引。
+9. 启用了抽帧时，先检查联系图及必要单帧，记录实际视觉证据。
 10. 写前定标：必须先读取 `metadata/note_budget.json`，把推荐字数区间、压缩比目标、写作粒度、互动质量倍率、证据块数量和 `visual_dependency` 作为本次笔记的写作目标。视频按时长、字幕字数、证据块、评论量和互动质量定标；图文按正文长度、图片/代码/证据块、评论量和互动质量定标。
    - 如果 `visual_dependency.risk` 是 `medium` 或 `high`，先补关键帧/OCR/多模态视觉理解，或明确告诉用户当前缺少视觉理解能力，不能写成完整解析。
 11. 按预算写 Markdown：默认写成“学习型笔记”，目标是让人或 Agent 像学完一节课或读完一篇教程一样获得概念、方法、判断标准、实践步骤和自测题；根据预算决定详略，不要把长课和短视频写成差不多字数。来源、覆盖范围和归档路径放到后半部分。正文证据默认用论文式编号 `[1][2]`，不直接堆长证据 ID。
@@ -98,11 +98,11 @@ $py = "python"
 & $py "$skill\scripts\run_bili_note.py" "https://www.bilibili.com/video/BVxxxx/" `
   --work-dir ".\tmp_bili_extract" `
   --archive-dir "D:\knowledge\知识库\Rag技术\原始材料\BVxxxx_视频短标题" `
-  --visual-review on `
+  --visual-review auto `
   --comments
 ```
 
-如果用户选择关闭，把上面的 `--visual-review on` 改为 `--visual-review off`。每次视频运行都重新询问，不能沿用上一次选择。
+默认自动判断。需要覆盖时可指定 `--visual-review on` 或 `--visual-review off`。
 
 图文/动态也用同一个入口：
 
@@ -128,7 +128,7 @@ $py = "python"
 运行后先看：
 
 - `bili_note_run_report.md`：本次跑了什么、跳过了什么、下一步读哪里。
-- `visual_preflight.json`：询问前的时长、字幕密度、风险和建议，方便复核本次选择依据。
+- `visual_preflight.json` 和 `visual_review_choice.json` 记录预检、实际选择、理由及抽帧失败警告。
 - `keyframes/contact_sheet.png`：开启关键帧视觉理解时生成的 4×3 联系图。
 - `keyframes_manifest.json`：工作目录中的关键帧编号、分P、时间和单帧路径。
 - `archive_dir/metadata/keyframes_manifest.json`：归档后的关键帧清单。
@@ -226,7 +226,7 @@ Edge 路线：
 & $py "$skill\scripts\extract_bilibili.py" "BVxxxx" --out ".\tmp_bili_extract" --parts "1,10,38" --download-audio --transcribe --asr-backend auto --asr-model base
 ```
 
-首次使用 Qwen3-ASR 前先安装共享环境：
+优先复用现有模型。环境检查返回 `capabilities.audio_asr_fallback.faster_whisper_python` 时，可直接用该解释器运行上面的提取脚本，将后端改成 `--asr-backend faster-whisper`，用 `--asr-model` 指定已有模型目录。仅能导入后端不保证模型可用，检查实际转写。仅在确实需要安装 Qwen3-ASR 时使用下列命令。
 
 ```powershell
 & $py "$skill\scripts\setup_qwen_asr_env.py"

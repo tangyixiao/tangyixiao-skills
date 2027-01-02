@@ -19,6 +19,12 @@ from typing import Any
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from extract_bilibili import select_pages  # noqa: E402
+
+
 EXTRACT_SCRIPT = SCRIPT_DIR / "extract_bilibili.py"
 EXTRACT_OPUS_SCRIPT = SCRIPT_DIR / "extract_bilibili_opus.py"
 BROWSER_AI_SCRIPT = SCRIPT_DIR / "fetch_browser_ai_subtitles.py"
@@ -144,7 +150,7 @@ def _subtitle_file_chars(path: Path) -> int:
         return 0
 
 
-def _subtitle_records(work_dir: Path) -> tuple[str | None, list[dict[str, Any]]]:
+def _subtitle_records(work_dir: Path, page_ids: set[str]) -> tuple[str | None, list[dict[str, Any]]]:
     for name in (
         "browser_ai_subtitle_manifest.json",
         "browser_subtitle_manifest.json",
@@ -166,6 +172,8 @@ def _subtitle_records(work_dir: Path) -> tuple[str | None, list[dict[str, Any]]]
         records: list[dict[str, Any]] = []
         for item in outputs:
             if not isinstance(item, dict):
+                continue
+            if page_ids and str(item.get("page")) not in page_ids:
                 continue
             files = item.get("files") or {
                 key: item.get(key)
@@ -192,14 +200,14 @@ def _subtitle_records(work_dir: Path) -> tuple[str | None, list[dict[str, Any]]]
     return None, []
 
 
-def _selected_page_summary(work_dir: Path, parts: str) -> tuple[float, int]:
+def _selected_page_summary(work_dir: Path, parts: str) -> tuple[float, int, str, set[str]]:
     metadata_path = work_dir / "metadata.json"
     if not metadata_path.exists():
-        return 0.0, 0
+        return 0.0, 0, "", set()
     try:
         payload = read_json(metadata_path)
     except (OSError, json.JSONDecodeError):
-        return 0.0, 0
+        return 0.0, 0, "", set()
     data = payload.get("data") if isinstance(payload, dict) else {}
     if not isinstance(data, dict):
         data = {}
@@ -207,43 +215,19 @@ def _selected_page_summary(work_dir: Path, parts: str) -> tuple[float, int]:
     if not isinstance(pages, list):
         pages = []
 
-    selected_keys: set[tuple[str, str]] = set()
-    summary_path = work_dir / "run_summary.json"
-    if summary_path.exists():
-        try:
-            summary = read_json(summary_path)
-            for item in summary.get("parts_selected") or []:
-                if isinstance(item, dict):
-                    selected_keys.add((str(item.get("page")), str(item.get("cid"))))
-        except (OSError, json.JSONDecodeError, AttributeError):
-            pass
-
-    if selected_keys:
-        selected = [
-            page
-            for page in pages
-            if (str(page.get("page")), str(page.get("cid"))) in selected_keys
-        ]
-    elif parts == "all":
-        selected = pages
-    elif parts and parts != "key":
-        try:
-            wanted = {int(value.strip()) for value in parts.split(",") if value.strip()}
-        except ValueError:
-            wanted = set()
-        selected = [page for page in pages if int(page.get("page") or 0) in wanted]
-    else:
-        selected = pages[:1]
-
+    selected = select_pages(pages, parts)
+    page_ids = {str(page["page"]) for page in selected}
     duration = sum(float(page.get("duration") or 0) for page in selected)
     if not duration:
         duration = float(data.get("duration") or 0)
-    return duration, len(selected) or int(data.get("videos") or 0)
+    titles = [data.get("title"), *(page.get("part") for page in selected)]
+    title_text = " ".join(str(t) for t in titles if t)
+    return duration, len(selected) or int(data.get("videos") or 0), title_text, page_ids
 
 
 def visual_preflight(work_dir: Path, parts: str) -> dict[str, Any]:
-    duration_seconds, part_count = _selected_page_summary(work_dir, parts)
-    manifest_name, records = _subtitle_records(work_dir)
+    duration_seconds, part_count, titles, page_ids = _selected_page_summary(work_dir, parts)
+    manifest_name, records = _subtitle_records(work_dir, page_ids)
     chars_by_page: dict[str, int] = {}
     for item in records:
         page = str(item.get("page") or len(chars_by_page) + 1)
@@ -271,6 +255,18 @@ def visual_preflight(work_dir: Path, parts: str) -> dict[str, Any]:
         risk = "medium"
         reasons.append("few_text_blocks_for_duration")
 
+    covered = sum(1 for value in chars_by_page.values() if value > 0)
+    if re.search(r"板书|录屏|演示|图解|实操|绘画|分镜|界面操作|屏幕录像|ppt|screencast|\bdemo\b", titles, re.I):
+        reasons.append("visual_title")
+    if covered < part_count and subtitle_chars:
+        reasons.append("partial_subtitles")
+    if not subtitle_chars and not reasons:
+        reasons.append("no_subtitles")
+    if density is not None and density < 120 and not reasons:
+        reasons.append("low_subtitle_density")
+    if reasons and risk == "low":
+        risk = "medium"
+
     if not metadata_available(work_dir):
         status = "unknown"
         recommendation = "无法完成预检；如果视频主要依赖 PPT、代码、界面或板书，建议开启。"
@@ -279,7 +275,7 @@ def visual_preflight(work_dir: Path, parts: str) -> dict[str, Any]:
         recommendation = "当前没有可统计字幕；如果画面承担主要信息，建议开启。"
     elif risk in {"medium", "high"}:
         status = "ok"
-        recommendation = "建议开启，字幕覆盖可能不足以支撑完整理解。"
+        recommendation = "建议开启，标题提示需要看画面或字幕覆盖不足。"
     else:
         status = "ok"
         recommendation = "可以关闭，以节省视觉输入；如果视频以 PPT、代码、界面或板书为主，建议开启。"
@@ -290,7 +286,7 @@ def visual_preflight(work_dir: Path, parts: str) -> dict[str, Any]:
         "duration_seconds": round(duration_seconds, 3),
         "duration_minutes": round(duration_minutes, 3),
         "subtitle_source": manifest_name,
-        "subtitle_parts": sum(1 for value in chars_by_page.values() if value > 0),
+        "subtitle_parts": covered,
         "subtitle_chars": subtitle_chars,
         "subtitle_chars_per_minute": round(density, 3) if density is not None else None,
         "estimated_evidence_blocks": estimated_evidence_blocks,
@@ -406,6 +402,9 @@ def keyframes_available(
         return False
     if manifest.get("frame_count") != len(frames):
         return False
+    times = [(f.get("cid"), f["timestamp_seconds"]) for f in frames if isinstance(f, dict) and "timestamp_seconds" in f]
+    if len(set(times)) < len(times):
+        return False
     if source and manifest.get("bvid") != find_bvid(source):
         return False
     if parts is not None and manifest.get("parts") != parts:
@@ -518,6 +517,10 @@ def append_step(steps: list[dict[str, Any]], name: str, result: dict[str, Any]) 
 
 
 def resolve_visual_review(mode: str, preflight: dict[str, Any] | None = None) -> str:
+    if mode == "auto":
+        if not preflight or preflight.get("status") == "unknown":
+            return "off"
+        return "on" if preflight["risk"] in {"medium", "high"} else "off"
     if mode in {"on", "off"}:
         return mode
     if preflight:
@@ -565,9 +568,9 @@ def main() -> int:
     parser.add_argument("--subtitle-mode", choices=["auto", "public", "browser", "none"], default="auto")
     parser.add_argument(
         "--visual-review",
-        choices=["ask", "on", "off"],
-        default="ask",
-        help="Video keyframe visual review; ask is the mandatory default",
+        choices=["auto", "ask", "on", "off"],
+        default="auto",
+        help="Auto-select keyframes from titles and subtitle coverage (default). Only ask reads stdin.",
     )
     parser.add_argument("--keyframe-count", type=int, default=12, help="Representative frames when visual review is on (1-12)")
     parser.add_argument(
@@ -637,6 +640,11 @@ def main() -> int:
         return 0
 
     need_extract = args.force or not metadata_available(work_dir)
+    if not need_extract and (work_dir / "run_summary.json").exists():
+        previous = read_json(work_dir / "run_summary.json")
+        old_pages = {str(p["page"]) for p in previous.get("parts_selected", [])}
+        current_pages = _selected_page_summary(work_dir, args.parts)[3]
+        need_extract = previous.get("bvid") != source_id or old_pages != current_pages
     need_public_subtitles = args.subtitle_mode in ("auto", "public") and (args.force or public_subtitle_count(work_dir) == 0)
     need_comments = args.comments and (args.force or not comments_available(work_dir))
 
@@ -712,10 +720,16 @@ def main() -> int:
         },
     )
     visual_review = resolve_visual_review(args.visual_review, preflight)
-    write_json(
-        work_dir / "visual_review_choice.json",
-        {"visual_review": visual_review, "source": args.source, "parts": args.parts},
-    )
+    reason = args.visual_review
+    if args.visual_review == "auto":
+        reason = ", ".join(preflight["reasons"]) if visual_review == "on" else (
+            "metadata unavailable" if preflight["status"] == "unknown" else "sufficient subtitle coverage"
+        )
+    choice = {
+        "visual_review": visual_review, "source": args.source, "parts": args.parts,
+        "mode": args.visual_review, "reason": reason,
+    }
+    write_json(work_dir / "visual_review_choice.json", choice)
     append_step(
         steps,
         "visual_review_choice",
@@ -723,7 +737,7 @@ def main() -> int:
             "returncode": 0,
             "visual_review": visual_review,
             "skipped": visual_review == "off",
-            "reason": "user disabled keyframe visual review" if visual_review == "off" else None,
+            "reason": reason,
         },
     )
 
@@ -752,7 +766,17 @@ def main() -> int:
                 cmd.extend(["--cookies-from-browser", args.cookies_from_browser])
             if args.force:
                 cmd.append("--force")
-            append_step(steps, "keyframe_extraction", run_cmd(cmd, dry_run=args.dry_run))
+            result = run_cmd(cmd, dry_run=args.dry_run)
+            if args.visual_review == "auto" and result.get("returncode"):
+                # Keep text usable, without counting stale frames as evidence.
+                visual_review = "off"
+                warning = "Automatic keyframe extraction failed. No visual evidence for this run."
+                print(warning, file=sys.stderr)
+                choice.update(visual_review="off", warning=warning)
+                write_json(work_dir / "visual_review_choice.json", choice)
+                steps.append({"name": "keyframe_extraction", "reason": warning, **result})
+            else:
+                append_step(steps, "keyframe_extraction", result)
         else:
             append_step(
                 steps,
@@ -763,7 +787,7 @@ def main() -> int:
         append_step(
             steps,
             "keyframe_extraction",
-            {"skipped": True, "reason": "user disabled keyframe visual review", "returncode": 0},
+            {"skipped": True, "reason": reason, "returncode": 0},
         )
 
     if args.archive and archive_dir:
@@ -798,6 +822,7 @@ def main() -> int:
 
     summary = summarize_outputs(work_dir, archive_dir, visual_review=visual_review)
     summary["visual_review"] = visual_review
+    summary["visual_choice"] = choice
     summary["visual_preflight"] = preflight
     write_report(work_dir, archive_dir, steps, summary)
     print(json.dumps(summary, ensure_ascii=False, indent=2), flush=True)

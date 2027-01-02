@@ -1,4 +1,4 @@
 interface:
   display_name: "Bili Note"
-  short_description: "把 B站视频和图文转成学习型知识笔记。"
-  default_prompt: "Use $bili-note to extract a Bilibili video or opus/article post, archive full subtitles or article content, images, useful comments, and evidence indexes, then save a learning-oriented Markdown note with concepts, workflows, pitfalls, practice checklists, and self-test questions. Before every video run, perform a lightweight metadata and subtitle preflight, show the visual dependency recommendation, ask whether to enable keyframe visual review, and when enabled inspect the contact sheet first and open only needed individual frames."
+  short_description: "观看和讨论 B 站视频，按需核对画面或整理学习笔记。"
+  default_prompt: "Use $bili-note to analyze this Bilibili link. Decide whether to inspect frames based on the task and subtitle coverage without asking. Verify spoken content and any necessary visuals. Save notes only when requested."

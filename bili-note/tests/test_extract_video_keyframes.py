@@ -63,3 +63,10 @@ def test_keyframe_readme_links_are_relative_to_keyframe_directory(tmp_path):
     readme = (keyframe_dir / "README.md").read_text(encoding="utf-8")
 
     assert "[frame_001.png](frames/frame_001.png)" in readme
+
+
+def test_single_part_samples_never_repeat_the_midpoint():
+    module = load_module()
+    for count in range(1, 13):
+        points = module.frame_points([{"page": 1, "cid": 101, "duration": 600}], count)
+        assert len({p["timestamp_seconds"] for p in points}) == count

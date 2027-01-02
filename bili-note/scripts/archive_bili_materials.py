@@ -636,7 +636,7 @@ def archive_keyframes(extract_dir: Path, archive_dir: Path) -> dict[str, Any]:
                 "visual_review": "off",
                 "frame_count": 0,
                 "manifest": "metadata/keyframes_manifest.json",
-                "reason": "user disabled keyframe visual review for this run",
+                "reason": choice.get("warning") or choice.get("reason") or "keyframe review disabled",
             }
 
     manifest_path = extract_dir / "keyframes_manifest.json"
@@ -1201,7 +1201,7 @@ def write_readme(
         "- `indexes/关键帧索引.jsonl`：关键帧时间点和图片路径；视觉复核后补充观察结果。",
         "- `indexes/证据索引.jsonl`：图文/字幕证据和评论证据的合并索引。",
         "- `metadata/metadata.json`：B站内容元数据，包括标题、UP、发布时间和互动数据。",
-        "- `metadata/visual_preflight.json`：询问关键帧理解前的时长、字幕密度和画面依赖建议。",
+        "- `metadata/visual_preflight.json`：预检得到的时长、字幕密度和画面依赖建议。",
         "- `metadata/note_budget.json`：根据正文/字幕量、证据量和互动质量生成的推荐笔记长度。",
         "- `metadata/note_score.json`：最终笔记与推荐长度的对比结果；如果还没有生成，可忽略。",
         "",

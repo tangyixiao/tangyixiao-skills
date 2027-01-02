@@ -91,6 +91,22 @@ def probe_qwen_python(find_spec: Callable[[str], object | None] = importlib.util
     }
 
 
+def cached_whisper_python() -> str | None:
+    """Check the existing video transcription environment without installing anything."""
+    venv = Path.home() / ".cache" / "video-to-subtitle-summary" / "faster-whisper-venv"
+    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file():
+        return None
+    try:
+        result = subprocess.run(
+            [str(python), "-I", "-B", "-c", "from faster_whisper import WhisperModel"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return str(python) if result.returncode == 0 else None
+
+
 def python_status() -> dict[str, Any]:
     version = ".".join(str(part) for part in sys.version_info[:3])
     return {
@@ -248,7 +264,8 @@ def evaluate_environment(
 
     core_ok = bool(python["ok"] and scripts["ok"])
     public_route_ok = bool(core_ok and bilibili_api.get("ok"))
-    asr_backend_ok = any(modules[name]["ok"] for name in ASR_MODULES)
+    whisper_python = sys.executable if modules["faster_whisper"]["ok"] else cached_whisper_python()
+    asr_backend_ok = bool(whisper_python) or any(modules[name]["ok"] for name in ASR_MODULES)
     yt_dlp_ok = bool(commands["yt-dlp"]["ok"] or modules["yt_dlp"]["ok"])
 
     capabilities = {
@@ -281,7 +298,8 @@ def evaluate_environment(
         },
         "audio_asr_fallback": {
             "ok": bool(core_ok and commands["ffmpeg"]["ok"] and (qwen.get("ok") or asr_backend_ok)),
-            "needs": ["ffmpeg", "Qwen3-ASR for Chinese or one Whisper-family ASR backend for foreign-language video"],
+            "needs": ["ffmpeg", "Qwen3-ASR or a compatible local ASR backend"],
+            "faster_whisper_python": whisper_python,
             "preferred_for_zh": "qwen3-asr",
             "qwen3_asr": qwen,
             "asr_backends": {name: modules[name] for name in ASR_MODULES},
@@ -319,7 +337,7 @@ def evaluate_environment(
     if core_ok and not commands["ffmpeg"]["ok"]:
         recommendations.append("Install ffmpeg before using audio ASR fallback.")
         recommendations.append("Install ffmpeg before using keyframe visual review.")
-    if core_ok and not qwen.get("ok"):
+    if core_ok and not qwen.get("ok") and not whisper_python:
         recommendations.append("For Chinese videos, run scripts/setup_qwen_asr_env.py once to set up Qwen3-ASR; DyNote and Bili Note will share it.")
     if core_ok and not asr_backend_ok:
         recommendations.append("Install faster-whisper or openai-whisper when you need foreign-language video transcription.")
@@ -381,9 +399,11 @@ def print_human(report: dict[str, Any]) -> None:
     )
     print(f"- Audio ASR fallback: {mark(capabilities['audio_asr_fallback']['ok'])}")
     print(f"  ffmpeg: {mark(report['commands']['ffmpeg']['ok'])}")
+    if capabilities["audio_asr_fallback"]["faster_whisper_python"]:
+        print("  faster-whisper Python:", capabilities["audio_asr_fallback"]["faster_whisper_python"])
     print(f"  Qwen3-ASR for Chinese: {mark(report['qwen3_asr']['ok'])}")
     print(
-        "  Whisper-family for foreign languages: "
+        "  Backends in current Python: "
         + ", ".join(f"{label}={mark(report['modules'][name]['ok'])}" for name, label in ASR_MODULES.items())
     )
     print(f"  yt-dlp optional: {mark(capabilities['audio_asr_fallback']['yt_dlp_available'])}")

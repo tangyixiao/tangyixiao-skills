@@ -67,8 +67,9 @@ def test_evaluate_environment_reports_ready_optional_paths():
     assert report["capabilities"]["developer_tests"]["ok"]
 
 
-def test_evaluate_environment_keeps_core_ready_when_optional_tools_are_missing():
+def test_evaluate_environment_keeps_core_ready_when_optional_tools_are_missing(monkeypatch):
     module = load_module()
+    monkeypatch.setattr(module, "cached_whisper_python", lambda: None)
 
     def fake_which(name):
         return None
@@ -124,3 +125,17 @@ def test_evaluate_environment_marks_public_route_unavailable_when_bilibili_api_f
     assert report["capabilities"]["core"]["ok"]
     assert not report["capabilities"]["public_subtitles_comments_archive"]["ok"]
     assert any("Bilibili public APIs" in item for item in report["recommendations"])
+
+
+def test_cached_whisper_can_supply_the_asr_interpreter(monkeypatch):
+    module = load_module()
+    monkeypatch.setattr(module, "cached_whisper_python", lambda: "/cache/venv/bin/python")
+    offline = lambda *args: {"ok": False}
+    report = module.evaluate_environment(
+        which=lambda name: "ffmpeg" if name == "ffmpeg" else None,
+        find_spec=lambda name: None, web_check=offline, edge_check=offline,
+        api_check=offline, qwen_probe=offline,
+    )
+    asr = report["capabilities"]["audio_asr_fallback"]
+    assert asr["ok"] and asr["faster_whisper_python"] == "/cache/venv/bin/python"
+    assert not report["modules"]["faster_whisper"]["ok"]

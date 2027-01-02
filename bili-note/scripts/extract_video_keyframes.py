@@ -212,17 +212,20 @@ def frame_points(pages: list[dict[str, Any]], count: int) -> list[dict[str, Any]
         return []
     durations = [max(1.0, float(page.get("duration") or 0)) for page in pages]
     total = sum(durations)
+    # Reserve one frame per selected part when possible. Allocate the
+    # remaining frames to the part with the largest interval between samples.
     absolute_points: list[float] = []
     if count >= len(pages):
+        slots = [1] * len(pages)
+        for _ in range(count - len(pages)):
+            i = max(range(len(pages)), key=lambda j: durations[j] / slots[j])
+            slots[i] += 1
         offset = 0.0
-        for duration in durations:
-            absolute_points.append(offset + duration * 0.5)
+        for duration, n in zip(durations, slots):
+            for i in range(n):
+                ratio = 0.5 if n == 1 else 0.02 + 0.96 * i / (n - 1)
+                absolute_points.append(offset + duration * ratio)
             offset += duration
-        extra_count = count - len(pages)
-        for index in range(extra_count):
-            ratio = 0.5 if extra_count == 1 else index / (extra_count - 1)
-            absolute_points.append(total * (0.02 + 0.96 * ratio))
-        absolute_points.sort()
     else:
         for index in range(count):
             ratio = 0.5 if count == 1 else index / (count - 1)
@@ -263,10 +266,10 @@ def extract_frame(video: Path, timestamp: float, output: Path) -> None:
         "-loglevel",
         "error",
         "-y",
-        "-i",
-        str(video),
         "-ss",
         str(max(0.0, timestamp)),
+        "-i",
+        str(video),
         "-frames:v",
         "1",
         "-vf",
@@ -356,9 +359,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
     previous_manifest_path = out_dir / "keyframes_manifest.json"
     previous_count = None
+    previous_frames = []
     if previous_manifest_path.exists():
         try:
-            previous_count = int(json.loads(previous_manifest_path.read_text(encoding="utf-8")).get("frame_count"))
+            previous = json.loads(previous_manifest_path.read_text(encoding="utf-8"))
+            previous_count = int(previous.get("frame_count"))
+            if previous.get("bvid") == bvid and previous.get("parts") == args.parts:
+                previous_frames = previous.get("frames") or []
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             previous_count = None
     if args.force or (previous_count is not None and previous_count != args.count):
@@ -391,7 +398,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         key = (str(point["page"]), str(point["cid"]))
         video, source = videos[key]
         frame_path = frame_dir / f"frame_{index:03d}.png"
-        if args.force or not frame_path.exists():
+        old = previous_frames[index - 1] if index <= len(previous_frames) else {}
+        same_point = all(old.get(k) == point[k] for k in ("page", "cid", "timestamp_seconds"))
+        if args.force or not same_point or not frame_path.exists():
             extract_frame(video, point["timestamp_seconds"], frame_path)
             frames_changed = True
         frames.append(
